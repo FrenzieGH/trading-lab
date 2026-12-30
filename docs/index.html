@@ -1,0 +1,78 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Trading Lab | Jordan Preston</title>
+<style>body{background:#f0f5f5;color:#142e3e;font:17px/1.55 system-ui;margin:6% auto;padding:0 4%;max-width:810px}h1{font-size:clamp(30px,5vw,50px);line-height:1.1;margin:.5em 0}strong,summary{color:#08695e}article{background:white;padding:4%;border-radius:15px;margin:24px 0}section{display:none}#a:checked~.p0,#b:checked~.p10,#c:checked~.p20{display:block}label{margin-right:3%;cursor:pointer}input{accent-color:#087569}table{width:100%;border-collapse:collapse;font:clamp(12px,2.6vw,17px)/1.6 system-ui;font-variant-numeric:tabular-nums;margin-top:18px}th,td{text-align:right;padding:10px 0;border-bottom:1px solid #dae5e5}td:first-child,th:first-child{text-align:left}summary{cursor:pointer;font-weight:bold}pre{overflow:auto;background:#142e3e;color:white;padding:16px;font-size:14px}small{display:block;margin-top:18px}</style>
+<a style="display:block;margin-bottom:12px;color:#08695e" href="https://github.com/FrenzieGH/trading-lab">View source &nearr;</a><strong>JORDAN PRESTON &nbsp; / &nbsp; TRADING LAB</strong>
+<h1>What do fees do to £50?</h1>
+<p>One historical GBP/USD sample, replayed with different costs. The one-minute rule made less than a penny before fees. With 64 entries, even a small charge on each side changed the outcome.</p>
+<article><strong>Cost per side</strong><p>Switch rates to see the effect on each holding period.</p>
+<input id=a type=radio name=fee><label for=a>0%</label><input id=b type=radio name=fee checked><label for=b>0.10%</label><input id=c type=radio name=fee><label for=c>0.20%</label><section class="p0"><table><tr><th>Holding time</th><th>Entries</th><th>Fees</th><th>Balance</th></tr><tr><td>1 min </td><td>64</td><td>£0.0000</td><td>£50.0006</td></tr><tr><td>3 min </td><td>55</td><td>£0.0000</td><td>£49.9947</td></tr><tr><td>5 min </td><td>46</td><td>£0.0000</td><td>£49.9970</td></tr><tr><td>5 min · first only</td><td>1</td><td>£0.0000</td><td>£49.9991</td></tr></table></section><section class="p10"><table><tr><th>Holding time</th><th>Entries</th><th>Fees</th><th>Balance</th></tr><tr><td>1 min </td><td>64</td><td>£0.6360</td><td>£49.3646</td></tr><tr><td>3 min </td><td>55</td><td>£0.5470</td><td>£49.4477</td></tr><tr><td>5 min </td><td>46</td><td>£0.4579</td><td>£49.5391</td></tr><tr><td>5 min · first only</td><td>1</td><td>£0.0100</td><td>£49.9891</td></tr></table></section><section class="p20"><table><tr><th>Holding time</th><th>Entries</th><th>Fees</th><th>Balance</th></tr><tr><td>1 min </td><td>51</td><td>£1.0099</td><td>£48.9909</td></tr><tr><td>3 min </td><td>51</td><td>£1.0098</td><td>£48.9858</td></tr><tr><td>5 min </td><td>46</td><td>£0.9118</td><td>£49.0853</td></tr><tr><td>5 min · first only</td><td>1</td><td>£0.0200</td><td>£49.9791</td></tr></table></section><small>28 December 2026 · 11:30–23:30 UTC · 720 completed minutes · Each row starts at £50.</small></article>
+<h3>How the replay works</h3><p>When a minute closes above the previous five highs, the simulation commits 10% of the balance at the next opening price. It deducts fees on entry and exit and allows only one position at a time. A balance at or below £49 stops new entries. The last exit can take the balance below that threshold.</p>
+<p>Four of five markets failed the activity check. The replay skips them instead of treating inactive minutes as tradable. This is a price simulation with no live orders, spread, execution delay or currency conversion.</p>
+<details><summary>Inspect the Python replay code</summary><pre>&quot;&quot;&quot;Offline excerpt from Trading Lab. Rows are timestamp, open, high, low, close, activity.&quot;&quot;&quot;
+import math
+from risk import block
+RATES = (0, 0.001, 0.002)
+
+def good(v):
+    return type(v) in (int, float) and math.isfinite(v) and (v &gt; 0)
+
+def validate(rows, first, count, completed):
+    if len(rows) != count:
+        return &#x27;wrong length&#x27;
+    for i, (t, o, h, l, c, v) in enumerate(rows):
+        if type(t) != int or t % 60 or t != first + 60 * i or (t + 60 &gt; completed):
+            return &#x27;missing, duplicate or unfinished minute&#x27;
+        if not all(map(good, (o, h, l, c))) or not l &lt;= min(o, c) &lt;= max(o, c) &lt;= h:
+            return &#x27;bad price&#x27;
+        if not good(v):
+            return &#x27;inactive minute&#x27;
+
+def replay(a, h, cost, once=False):
+    &quot;&quot;&quot;Replay validated minute bars a with an h-minute hold and a per-side fee.&quot;&quot;&quot;
+    if h not in (1, 3, 5) or cost not in RATES:
+        raise ValueError(&#x27;Unknown rule&#x27;)
+    cash = peak = 50.0
+    dd = fees = 0.0
+    logs = []
+    state = &#x27;Complete&#x27;
+    last = -1
+    # Leave room for entry at the next open and exit h minutes later.
+    for i in range(5, len(a) - h - 1):
+        if i &lt; last or a[i][4] &lt;= max((x[2] for x in a[i - 5:i])):
+            continue
+        stake = cash * 0.1
+        reason = block(cash, stake)
+        if reason:
+            if reason != &#x27;2% stop&#x27;:
+                raise ValueError(reason)
+            state = reason
+            break
+        entry, exit = (a[i + 1], a[i + 1 + h])
+        value = stake * exit[1] / entry[1]
+        fee = (stake + value) * cost
+        fees += fee
+        cash += value - stake - fee
+        peak = max(cash, peak)
+        dd = max(dd, 100 * (1 - cash / peak))
+        logs.append([a[i][0], entry[0], exit[0], stake, entry[1], exit[1], fee, cash])
+        last = i + 1 + h
+        if once:
+            break
+        if cash &lt;= 49:
+            state = &#x27;2% stop&#x27;
+            break
+    p = 5 * a[-1][4] / a[0][1]
+    return (dict(rule=&#x27;First only&#x27; if once else &#x27;All breaks&#x27;, minutes=h, bps=round(cost * 10000), balance=cash, fees=fees, entries=len(logs), drawdown=dd, passive=45 + p - cost * (5 + p), status=state), logs)
+
+&quot;&quot;&quot;Single-position research guard. No exchange or account interfaces.&quot;&quot;&quot;
+from math import isfinite
+from pathlib import Path
+HALT = Path(__file__).with_name(&#x27;PAUSE.txt&#x27;)
+
+def block(cash, stake, open_positions=0):
+    if HALT.exists():
+        return &#x27;PAUSED&#x27;
+    if not all(map(isfinite, [cash, stake])) or not 0 &lt; stake &lt;= cash * 0.1 or open_positions != 0:
+        return &#x27;BLOCKED&#x27;
+    if cash &lt;= 49:
+        return &#x27;2% stop&#x27;
+</pre></details><small>I set the £50 paper-only brief, ran the project locally and reviewed the outputs. ChatGPT and Codex helped generate the implementation and prepare this offline extract.</small>
